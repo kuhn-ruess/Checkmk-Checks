@@ -13,10 +13,11 @@ The special agent `agent_cmdb_syncer` talks to the Syncer WebAPI at `<api_url>/a
 - `syncer/services/<name>` — one request per configured service; output is emitted under `<<<cmdb_syncer_service:sep(0)>>>`, one JSON document per service id wrapped in `[[[<id>]]]` markers.
 - `syncer/cron/` — fetched when `fetch_cron` is enabled; emitted under `<<<cmdb_syncer_cron:sep(0)>>>` as a single JSON list.
 - `syncer/eda`: fetched when `fetch_eda` is enabled; emitted under `<<<cmdb_syncer_eda:sep(0)>>>` as a single JSON document. Syncers without Event Driven Ansible answer 404, then the section is left out and no service is discovered.
+- `syncer/data_quality`: fetched when `fetch_data_quality` is enabled; emitted under `<<<cmdb_syncer_data_quality:sep(0)>>>` as a single JSON list. Syncers before 4.5 answer 404, then the section is left out.
 
 Authentication is sent via the `x-login-user: <username>:<password>` header. On HTTP 401 the agent synthesises an error record so the check turns CRIT with a clear message.
 
-The check plugin `cmdb_syncer_service` creates `Service <id>` services and surfaces the API `message` field plus any `details`; it goes CRIT when `has_error` is true. The `cmdb_syncer_cron` plugin creates `Cron <name>` services and reports last message, running state, next planned run, and age of the last start; levels on last-start age are configurable. The `cmdb_syncer_eda` plugin creates one `EDA Events` service with the counters of repeating, pending and failing event streaks; the repeating events (host, event, rule, sends, failures, last status) are listed in the details.
+The check plugin `cmdb_syncer_service` creates `Service <id>` services and surfaces the API `message` field plus any `details`; it goes CRIT when `has_error` is true. The `cmdb_syncer_cron` plugin creates `Cron <name>` services and reports last message, running state, next planned run, and age of the last start; levels on last-start age are configurable. The `cmdb_syncer_eda` plugin creates one `EDA Events` service with the counters of repeating, pending and failing event streaks; the repeating events (host, event, rule, sends, failures, last status) are listed in the details. The `cmdb_syncer_data_quality` plugin creates one `Data Quality <name>` service per Data Quality Check of the Syncer with the value of the last gate run as metric; it goes CRIT when the check failed or could not be computed.
 
 ## Package contents
 
@@ -27,6 +28,8 @@ The check plugin `cmdb_syncer_service` creates `Service <id>` services and surfa
 | `src/cmdb_syncer/agent_based/eda.py` | `cmdb_syncer_eda` section parser and check plugin. |
 | `src/cmdb_syncer/rulesets/eda.py` | Check parameters for the `EDA Events` service. |
 | `src/cmdb_syncer/graphing/eda.py` | Metric and graph definitions for the EDA counters. |
+| `src/cmdb_syncer/agent_based/data_quality.py` | `cmdb_syncer_data_quality` section parser and check plugin. |
+| `src/cmdb_syncer/graphing/data_quality.py` | Metric definition for the Data Quality Check value. |
 | `src/cmdb_syncer/rulesets/agent.py` | Special agent ruleset (URL, credentials, services list, cron toggle). |
 | `src/cmdb_syncer/rulesets/cron.py` | Check parameters for cron job max-age thresholds. |
 | `src/cmdb_syncer/server_side_calls/cmdb_syncer.py` | Wires WATO params into the special agent command line. |

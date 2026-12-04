@@ -90,6 +90,21 @@ def _parameter_form_special_agents_cmdb_syncer():
                 ),
                 required=False,
             ),
+            'fetch_data_quality': DictElement(
+                parameter_form=BooleanChoice(
+                    title=Title("Fetch Data Quality Checks"),
+                    label=Label("Monitor the Data Quality Checks of the Syncer"),
+                    help_text=Help(
+                        "Creates one service <i>Data Quality</i> per enabled Data Quality "
+                        "Check from the Syncer endpoint <tt>syncer/data_quality</tt>, with the "
+                        "value of the last gate run as metric. The service is CRIT when the "
+                        "check failed or could not be computed. The API user needs the role "
+                        "<tt>syncer</tt> (or <tt>all</tt>) and must not be limited to accounts "
+                        "or templates. Needs CMDB Syncer 4.5."
+                    ),
+                ),
+                required=False,
+            ),
         },
     )
 

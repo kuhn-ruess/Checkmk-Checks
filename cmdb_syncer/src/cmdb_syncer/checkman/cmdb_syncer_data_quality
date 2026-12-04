@@ -1,0 +1,28 @@
+title: CMDB Syncer: Data Quality Checks
+agents: cmdb_syncer
+catalog: app/cmdb_syncer
+license: GPLv2
+distribution: kuhn-ruess
+description:
+ This check monitors the Data Quality Checks of a CMDB Syncer installation,
+ queried via the CMDB Syncer special agent from the endpoint
+ syncer/data_quality. A Data Quality Check counts hosts in the Syncer, or
+ sums the entries of an attribute, and has a minimum, a maximum and a
+ maximum change in percent. The Data Quality Gate of the Syncer evaluates
+ them before an export.
+
+ The service shows the result of the last gate run: OK when the value was
+ inside its limits, CRIT when it was outside or the check could not be
+ computed. Limits, search and time of the last run are listed in the
+ details. The check becomes CRIT if the API request fails. Syncer versions
+ without Data Quality Checks answer 404, then no service is discovered.
+
+item:
+ The name of the Data Quality Check.
+
+discovery:
+ One service is created per enabled Data Quality Check if fetching them is
+ enabled in the special agent rule.
+
+perfdata:
+ cmdb_syncer_data_quality_value.

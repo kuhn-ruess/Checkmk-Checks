@@ -112,6 +112,17 @@ class CMDBSYncer():
         print("<<<cmdb_syncer_eda:sep(0)>>>")
         print(json.dumps(response))
 
+    def get_data_quality(self):
+        """
+        Get the Data Quality Checks. Syncers without them answer 404,
+        then no section is written and no service gets discovered.
+        """
+        response = self.request('syncer/data_quality')
+        if isinstance(response, dict) and response.get('status_code') == 404:
+            return
+        print("<<<cmdb_syncer_data_quality:sep(0)>>>")
+        print(json.dumps(response))
+
 
 def is_enabled(value):
     """
@@ -129,6 +140,7 @@ if __name__ == "__main__":
     parser.add_argument("--services")
     parser.add_argument("--fetch_cron")
     parser.add_argument("--fetch_eda")
+    parser.add_argument("--fetch_data_quality")
 
     args = parser.parse_args()
 
@@ -143,3 +155,5 @@ if __name__ == "__main__":
         syncer.get_cron()
     if is_enabled(args.fetch_eda):
         syncer.get_eda()
+    if is_enabled(args.fetch_data_quality):
+        syncer.get_data_quality()

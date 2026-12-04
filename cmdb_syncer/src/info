@@ -3,6 +3,7 @@
                 'Monitoring of CMDB Syncer Cron Jobs\n'
                 'Monitoring of Event Driven Ansible events sent again and '
                 'again without effect\n'
+                'Monitoring of the Data Quality Checks of the Syncer\n'
                 '\n'
                 'This version requires CMDB Syncer 3.9 and up. You now need to '
                 'set the username for the API account in the Syncer. \n',
@@ -17,9 +18,12 @@
                                   'cmdb_syncer/agent_based/eda.py',
                                   'cmdb_syncer/rulesets/eda.py',
                                   'cmdb_syncer/graphing/eda.py',
-                                  'cmdb_syncer/checkman/cmdb_syncer_eda']},
+                                  'cmdb_syncer/checkman/cmdb_syncer_eda',
+                                  'cmdb_syncer/agent_based/data_quality.py',
+                                  'cmdb_syncer/graphing/data_quality.py',
+                                  'cmdb_syncer/checkman/cmdb_syncer_data_quality']},
  'name': 'cmdb_syncer',
  'title': 'CMDB Syncer Monitoring',
- 'version': '2.2.1',
+ 'version': '2.3.0',
  'version.min_required': '2.4.0b1',
  'version.packaged': '2.5.0'}

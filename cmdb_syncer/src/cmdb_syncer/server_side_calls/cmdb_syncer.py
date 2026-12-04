@@ -29,6 +29,7 @@ class CMDBSyncerParams(BaseModel):
     services: Sequence[str] = Field(default_factory=list)
     fetch_cron: bool = False
     fetch_eda: bool = False
+    fetch_data_quality: bool = False
 
 def generate_cmdbsyncer_command(params: CMDBSyncerParams, host_config: HostConfig):
     """
@@ -42,6 +43,7 @@ def generate_cmdbsyncer_command(params: CMDBSyncerParams, host_config: HostConfi
         "--services", ";".join(params.services),
         "--fetch_cron", str(params.fetch_cron),
         "--fetch_eda", str(params.fetch_eda),
+        "--fetch_data_quality", str(params.fetch_data_quality),
     ]
     yield SpecialAgentCommand(command_arguments=args)
 
