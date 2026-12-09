@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Custom ServiceNow with Assignment Groups
+# ServiceNow (custom API, assignment groups)
 import os
 import sys
 import requests

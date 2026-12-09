@@ -20,9 +20,9 @@ from cmk.rulesets.v1.rule_specs import (
 )
 
 
-def _parameters_service_now_notify():
+def _parameters_servicenow_custom_api_notify():
     return Dictionary(
-        title=Title("ServiceNow Notify"),
+        title=Title("ServiceNow Notify (custom API)"),
         help_text=Help("Configure ServiceNow incident creation via API"),
         elements={
             "api_url": DictElement(
@@ -57,9 +57,9 @@ def _parameters_service_now_notify():
     )
 
 
-rule_spec_service_now_notify = NotificationParameters(
-    title=Title("Service Now Notify"),
+rule_spec_servicenow_custom_api_notify = NotificationParameters(
+    title=Title("ServiceNow Notify (custom API)"),
     topic=Topic.NOTIFICATIONS,
-    parameter_form=_parameters_service_now_notify,
-    name="service_now_notify",
+    parameter_form=_parameters_servicenow_custom_api_notify,
+    name="servicenow_custom_api_notify",
 )

@@ -3,10 +3,10 @@
                 'to service now.\n'
                 '\n',
  'download_url': 'https://github.com/kuhn-ruess/Checkmk-Checks/',
- 'files': {'cmk_addons_plugins': ['service_now_notify/rulesets/service_now_notify.py'],
-           'notifications': ['service_now_notify']},
- 'name': 'service_now_notify',
- 'title': 'Service Now Notification',
- 'version': '2.1.1',
+ 'files': {'cmk_addons_plugins': ['servicenow_custom_api_notify/rulesets/servicenow_custom_api_notify.py'],
+           'notifications': ['servicenow_custom_api_notify']},
+ 'name': 'servicenow_custom_api_notify',
+ 'title': 'ServiceNow Notification (custom Scripted REST API)',
+ 'version': '2.1.2',
  'version.min_required': '2.4.0',
  'version.packaged': '2.5.0'}
