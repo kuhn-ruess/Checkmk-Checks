@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+# ServiceNow (Table API)
+"""
+Kuhn & Rueß GmbH
+Consulting and Development
+https://kuhn-ruess.de
+"""
+import hashlib
+import logging
+import os
+import re
+import socket
+import sys
+import time
+
+import requests
+from cmk.notification_plugins.utils import collect_context, retrieve_from_passwordstore
+
+logging.basicConfig(
+    filename=os.path.expanduser('~/var/log/service_now_notify.log'),
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+)
+
+TABLE = 'api/now/table/incident'
+CHOICE_NUMBERS = {'high': '1', 'medium': '2', 'low': '3'}
+RESOLVE_STATES = {'resolved': '6', 'closed': '7'}
+CORRELATION_DISPLAY = 'Checkmk'
+WRITE_BACK_AUTHOR = 'ServiceNow'
+WRITE_BACK_TEXT = 'ServiceNow incident'
+NOTE_TYPES = ('ACKNOWLEDGEMENT', 'DOWNTIMESTART', 'DOWNTIMEEND', 'DOWNTIMECANCELLED')
+
+
+class Error(Exception):
+    """Notification failed, exit code attached."""
+
+    def __init__(self, message, exit_code=2):
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
+def password(context, key):
+    """Return a password parameter, explicit or from the password store."""
+    values = [context[k] for k in sorted(context) if k.startswith(f'{key}_')]
+    if not values:
+        values = context.get(key, '')
+    return retrieve_from_passwordstore(values)
+
+
+def numbered(context, prefix):
+    """Return the indexes of a flattened list parameter."""
+    nr = 1
+    while any(k.startswith(f'{prefix}_{nr}_') for k in context):
+        yield nr
+        nr += 1
+
+
+def extra_headers(context):
+    """Return the additional HTTP headers configured in the rule."""
+    return {
+        context[f'PARAMETER_HEADERS_{nr}_NAME']: password(context, f'PARAMETER_HEADERS_{nr}_VALUE')
+        for nr in numbered(context, 'PARAMETER_HEADERS')
+    }
+
+
+def extra_fields(context):
+    """Return the additional incident fields configured in the rule."""
+    return {
+        context[f'PARAMETER_FIELDS_{nr}_NAME']: context.get(f'PARAMETER_FIELDS_{nr}_VALUE', '')
+        for nr in numbered(context, 'PARAMETER_FIELDS')
+    }
+
+
+def correlation_id(context):
+    """Return the ID that ties a Checkmk object to its incident (max 100 chars, no '^')."""
+    parts = [context['OMD_SITE'], context['HOSTNAME']]
+    if context.get('EC_ID'):
+        parts.append(f"EC {context['EC_ID']}")
+    elif context['WHAT'] == 'SERVICE':
+        parts.append(context['SERVICEDESC'])
+    value = '|'.join(parts).replace('^', '_')
+    if len(value) > 100:
+        digest = hashlib.sha1(value.encode('utf-8')).hexdigest()
+        value = f'{value[:59]}|{digest}'
+    return value
+
+
+def proxies(context):
+    """Return the requests proxies of the Checkmk proxy setting."""
+    value = context.get('PARAMETER_PROXY_URL', 'FROM_ENVIRONMENT')
+    if value == 'FROM_ENVIRONMENT':
+        return None
+    if value == 'NO_PROXY':
+        return {'http': '', 'https': ''}
+    return {'http': value, 'https': value}
+
+
+def state_and_output(context):
+    """Return object name, state and plugin output of the notification."""
+    if context['WHAT'] == 'SERVICE':
+        return (f"{context['HOSTNAME']} / {context['SERVICEDESC']}",
+                context['SERVICESTATE'], context.get('SERVICEOUTPUT', ''))
+    return context['HOSTNAME'], context['HOSTSTATE'], context.get('HOSTOUTPUT', '')
+
+
+class ServiceNow:
+    """Minimal client for the incident table."""
+
+    def __init__(self, context):
+        url = context['PARAMETER_URL'].strip().rstrip('/')
+        if not url.startswith('http'):
+            url = f'https://{url}'
+        self.url = f'{url}/{TABLE}'
+        self.session = requests.Session()
+        self.session.auth = (context['PARAMETER_USER'], password(context, 'PARAMETER_PASSWORD'))
+        self.session.headers.update({'Accept': 'application/json'})
+        headers = extra_headers(context)
+        self.session.headers.update(headers)
+        self.proxies = proxies(context)
+        self.timeout = float(context.get('PARAMETER_TIMEOUT') or 10)
+        logging.info("Additional headers: %s", list(headers))
+
+    def call(self, method, url, **kwargs):
+        """Send one request and return the result part of the answer."""
+        try:
+            response = self.session.request(method, url, timeout=self.timeout,
+                                            proxies=self.proxies, **kwargs)
+        except requests.RequestException as error:
+            raise Error(f"ServiceNow not reachable: {error}", exit_code=1) from error
+        if not response.ok:
+            raise Error(f"ServiceNow answered {response.status_code} on {method}: {response.text}")
+        try:
+            return response.json()['result']
+        except (ValueError, KeyError) as error:
+            raise Error(f"Unexpected answer from ServiceNow: {response.text}") from error
+
+    def open_incidents(self, cid):
+        """Return the active incidents with the given correlation ID.
+
+        ServiceNow drops query conditions on fields the user cannot read and then
+        returns unrelated incidents, so the answer is matched here again.
+        """
+        result = self.call('GET', self.url, params={
+            'sysparm_query': (f'correlation_display={CORRELATION_DISPLAY}'
+                              f'^correlation_id={cid}^active=true^ORDERBYDESCsys_created_on'),
+            'sysparm_fields': 'sys_id,number,correlation_id,correlation_display,active',
+            'sysparm_limit': '20',
+            'sysparm_no_count': 'true',
+        })
+        matches = [incident for incident in result
+                   if incident.get('correlation_id') == cid
+                   and incident.get('correlation_display') == CORRELATION_DISPLAY
+                   and str(incident.get('active')).lower() == 'true']
+        if len(matches) < len(result):
+            logging.warning("ServiceNow returned %d incidents that do not match %s, ignored. "
+                            "Check that the user can read correlation_id, correlation_display "
+                            "and active.", len(result) - len(matches), cid)
+        return matches
+
+    def create(self, fields):
+        """Create an incident and return it."""
+        return self.call('POST', self.url, json=fields)
+
+    def update(self, sys_id, fields):
+        """Update an incident."""
+        return self.call('PATCH', f'{self.url}/{sys_id}', json=fields)
+
+
+def send_to_socket(path, command):
+    """Send one command line to a local site socket and return the answer."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(10)
+        sock.connect(os.path.expanduser(path))
+        sock.sendall(command.encode('utf-8'))
+        sock.shutdown(socket.SHUT_WR)
+        answer = b""
+        while chunk := sock.recv(4096):
+            answer += chunk
+    return answer.decode('utf-8', errors='replace')
+
+
+def write_back_mode(context):
+    """Return how the incident number goes back to Checkmk: acknowledge, comment or off."""
+    return context.get('PARAMETER_WRITE_BACK', 'acknowledge')
+
+
+def write_back(context, number, mode):
+    """Acknowledge the problem or add a comment, both with the incident number."""
+    text = re.sub(r'[;\n\r]', ' ', f"{WRITE_BACK_TEXT} {number}")
+    if context.get('EC_ID'):
+        ack = '1' if mode == 'acknowledge' else ''
+        answer = send_to_socket(
+            '~/tmp/run/mkeventd/status',
+            f"COMMAND UPDATE;{context['EC_ID']};;{ack};{text};\n",
+        )
+        if answer.strip() != "None":
+            raise RuntimeError(f"Event Console rejected the update of event {context['EC_ID']}, "
+                               "see mkeventd.log")
+        return
+    now = int(time.time())
+    target = context['HOSTNAME']
+    if context['WHAT'] == "HOST":
+        kind = 'HOST'
+    else:
+        kind = 'SVC'
+        target = f"{target};{context['SERVICEDESC']}"
+    if mode == 'acknowledge':
+        # sticky, no notification, persistent comment
+        command = (f"[{now}] ACKNOWLEDGE_{kind}_PROBLEM;{target};2;0;1;"
+                   f"{WRITE_BACK_AUTHOR};{text}")
+    else:
+        command = f"[{now}] ADD_{kind}_COMMENT;{target};1;{WRITE_BACK_AUTHOR};{text}"
+    send_to_socket('~/tmp/run/live', f"COMMAND {command}\n\n")
+
+
+def incident_fields(context, cid):
+    """Return the fields of a new incident."""
+    name, state, output = state_and_output(context)
+    description = [
+        f"Host: {context['HOSTNAME']}",
+        f"Service: {context['SERVICEDESC']}" if context['WHAT'] == 'SERVICE' else '',
+        f"State: {state}",
+        f"Output: {output}",
+        context.get('LONGSERVICEOUTPUT' if context['WHAT'] == 'SERVICE' else 'LONGHOSTOUTPUT', ''),
+        f"Site: {context['OMD_SITE']}",
+        f"Time: {context.get('SHORTDATETIME', '')}",
+    ]
+    fields = {
+        'short_description': f"Checkmk: {name} is {state}: {output}"[:160],
+        'description': '\n'.join(line for line in description if line),
+        'correlation_id': cid,
+        'correlation_display': CORRELATION_DISPLAY,
+    }
+    for param, field in (('CALLER', 'caller_id'), ('ASSIGNMENT_GROUP', 'assignment_group'),
+                         ('CATEGORY', 'category'), ('SUBCATEGORY', 'subcategory')):
+        if context.get(f'PARAMETER_{param}'):
+            fields[field] = context[f'PARAMETER_{param}']
+    for param in ('IMPACT', 'URGENCY'):
+        if context.get(f'PARAMETER_{param}') in CHOICE_NUMBERS:
+            fields[param.lower()] = CHOICE_NUMBERS[context[f'PARAMETER_{param}']]
+    if context.get('PARAMETER_CMDB_CI_FROM_HOST') == 'True':
+        fields['cmdb_ci'] = context['HOSTNAME']
+    fields.update(extra_fields(context))
+    return fields
+
+
+def problem(context, snow, cid):
+    """Create an incident, or add a work note to the one that is still open."""
+    _name, state, output = state_and_output(context)
+    incidents = snow.open_incidents(cid)
+    if incidents:
+        for incident in incidents:
+            snow.update(incident['sys_id'], {'work_notes': f"Checkmk: now {state}: {output}"})
+            logging.info("%s still open, work note added", incident['number'])
+        return
+    incident = snow.create(incident_fields(context, cid))
+    number = incident.get('number')
+    logging.info("Created %s for %s", number, cid)
+    mode = write_back_mode(context)
+    if mode in ('acknowledge', 'comment'):
+        try:
+            if not number:
+                raise RuntimeError("No incident number in the answer")
+            write_back(context, number, mode)
+            logging.info("Incident number %s written back (%s)", number, mode)
+        except Exception as error:  # pylint: disable=broad-except
+            # The incident exists, so a failed write back must not trigger a resend
+            print(f"Write back of incident number failed: {error}")
+            logging.error("Write back of incident number failed: %s", error)
+
+
+def recovery(context, snow, cid):
+    """Resolve the open incidents of the object."""
+    _name, state, output = state_and_output(context)
+    incidents = snow.open_incidents(cid)
+    if not incidents:
+        logging.info("No open incident for %s", cid)
+        return
+    resolve_state = RESOLVE_STATES.get(context.get('PARAMETER_RESOLVE_STATE'), '6')
+    notes = context.get('PARAMETER_CLOSE_NOTES') or 'Recovered in Checkmk'
+    for incident in incidents:
+        snow.update(incident['sys_id'], {
+            'state': resolve_state,
+            'incident_state': resolve_state,
+            'close_code': context.get('PARAMETER_CLOSE_CODE') or 'Solution provided',
+            'close_notes': f"{notes}\nCheckmk: {state}: {output}",
+        })
+        logging.info("Resolved %s", incident['number'])
+
+
+def own_acknowledgement(context):
+    """Tell if an acknowledgement was written back from ServiceNow (author or comment)."""
+    author = context.get('NOTIFICATIONAUTHOR', '').strip()
+    comment = context.get('NOTIFICATIONCOMMENT', '').strip()
+    return author == WRITE_BACK_AUTHOR or comment.startswith(WRITE_BACK_TEXT)
+
+
+def note_text(context):
+    """Return the work note for an acknowledgement or downtime notification."""
+    author = context.get('NOTIFICATIONAUTHOR') or 'unknown'
+    comment = context.get('NOTIFICATIONCOMMENT') or ''
+    headline = {
+        'ACKNOWLEDGEMENT': 'Acknowledged in Checkmk',
+        'DOWNTIMESTART': 'Downtime started in Checkmk',
+        'DOWNTIMEEND': 'Downtime ended in Checkmk',
+        'DOWNTIMECANCELLED': 'Downtime cancelled in Checkmk',
+    }[context['NOTIFICATIONTYPE']]
+    return f"{headline}\nUser: {author}\nComment: {comment}"
+
+
+def work_note(context, snow, cid):
+    """Add a work note about an acknowledgement or downtime to the open incidents."""
+    if context['NOTIFICATIONTYPE'] == 'ACKNOWLEDGEMENT' and own_acknowledgement(context):
+        logging.info("Acknowledgement of %s was written back from ServiceNow, no work note", cid)
+        return
+    incidents = snow.open_incidents(cid)
+    if not incidents:
+        logging.info("No open incident for %s", cid)
+        return
+    text = note_text(context)
+    for incident in incidents:
+        snow.update(incident['sys_id'], {'work_notes': text})
+        logging.info("%s: work note for %s added", incident['number'],
+                     context['NOTIFICATIONTYPE'])
+
+
+def main():
+    """Create or resolve the ServiceNow incident for one notification."""
+    context = collect_context()
+    if 'PARAMETER_URL' not in context:
+        if 'PARAMETER_API_URL' in context:
+            raise Error("This rule still has the parameters of the former custom API plugin. "
+                        "Install servicenow_custom_api_notify and select it in the rule.")
+        raise Error("No ServiceNow URL configured")
+    notification_type = context['NOTIFICATIONTYPE']
+    note_types = NOTE_TYPES if context.get('PARAMETER_WORK_NOTES', 'True') == 'True' else ()
+    if write_back_mode(context) == 'acknowledge':
+        # The problem is acknowledged with the incident number already
+        note_types = tuple(t for t in note_types if t != 'ACKNOWLEDGEMENT')
+    if notification_type not in ('PROBLEM', 'RECOVERY', *note_types):
+        logging.info("Ignored notification type %s", notification_type)
+        return
+    cid = correlation_id(context)
+    snow = ServiceNow(context)
+    if notification_type == 'PROBLEM':
+        problem(context, snow, cid)
+    elif notification_type == 'RECOVERY':
+        recovery(context, snow, cid)
+    else:
+        work_note(context, snow, cid)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Error as error:
+        print(error)
+        logging.error("%s", error)
+        sys.exit(error.exit_code)
