@@ -6,6 +6,9 @@
 
 Additional SNMP checks for APC Netbotz environmental appliances, covering sensor types that are not monitored by the built-in Netbotz checks. Tested on APC Netbotz 750. Adds services for beacon, leak, vibration, smoke and motion sensors, cameras and enclosures. Smoke, motion, camera and enclosure checks were contributed by Kamil Jablonski.
 
+<img width="1185" height="710" alt="grafik" src="https://github.com/user-attachments/assets/dbeba3a2-5720-43e4-9478-2c1e2c22fdb6" />
+
+
 ## How it works
 
 All sections detect the device via `sysObjectID` starting with `.1.3.6.1.4.1.52674.500` and read the sensor tables of the NetBotz50-MIB:
