@@ -1,0 +1,13 @@
+{'author': 'Kuhn & Rueß GmbH',
+ 'description': 'Adds the view "Service groups (not acknowledged)" under '
+                'Monitor > Overview. It looks like the builtin "Service '
+                'groups" view, but the WARN, CRIT and UNKNOWN counts leave out '
+                'acknowledged services. The three new columns can also be used '
+                'in own service group views.\n',
+ 'download_url': 'https://github.com/kuhn-ruess/Checkmk-Checks/',
+ 'files': {'web': ['plugins/views/servicegroups_unacknowledged.py']},
+ 'name': 'servicegroups_unacknowledged',
+ 'title': 'Service group view without acknowledged problems',
+ 'version': '1.0.0',
+ 'version.min_required': '2.5.0',
+ 'version.packaged': '2.5.0p18'}
