@@ -39,6 +39,14 @@ def check_qemu(item, params, section):
         state = State.CRIT
         if status == "running":
             state = State.OK
+
+            # The agent plugin leaves out CPU and memory usage if it cannot
+            # determine them for the VM process.
+            if len(line) < 6:
+                infotext.append("CPU and memory usage not available")
+                yield Result(state=state, summary=", ".join(infotext))
+                continue
+
             current_cpu = int(round(float(line[4])))
             infotext.append("CPU: %s%%" % current_cpu)
 
